@@ -21,20 +21,22 @@ const (
 	KEYWORD_FALSE
 
 	// Symbols
-	SYMBOL_LPAREN  // (
-	SYMBOL_RPAREN  // )
-	SYMBOL_LBRACK  // {
-	SYMBOL_RBRACK  // }
-	SYMBOL_LSQBRA  // [
-	SYMBOL_RSQBRA  // ]
-	SYMBOL_EQUALS  // = (assignment)
-	SYMBOL_COLON   // : (type declaration)
-	SYMBOL_FATARR  // => (match branches)
-	SYMBOL_PLUS    // + (sum type separator)
-	SYMBOL_THINARR // -> (return types)
-	SYMBOL_DOT     // . (field access)
-	SYMBOL_PIPELN  // |> (pipeline)
-	SYMBOL_AT      // @ (macro prefix)
+	SYMBOL_LPAREN   // (
+	SYMBOL_RPAREN   // )
+	SYMBOL_LBRACK   // {
+	SYMBOL_RBRACK   // }
+	SYMBOL_LSQBRA   // [
+	SYMBOL_RSQBRA   // ]
+	SYMBOL_EQUALS   // = (assignment)
+	SYMBOL_COLON    // : (type declaration)
+	SYMBOL_FATARR   // => (match branches)
+	SYMBOL_PLUS     // + (sum type separator)
+	SYMBOL_THINARR  // -> (return types)
+	SYMBOL_DOT      // . (field access)
+	SYMBOL_PIPELN   // |> (pipeline)
+	SYMBOL_AT       // @ (macro prefix)
+	SYMBOL_COMMA    // , (param or field separator)
+	SYMBOL_WILDCARD // * (wildcard)
 
 	// Literals and identifiers
 	TOKEN_IDENTIFIER

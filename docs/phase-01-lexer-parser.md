@@ -2,13 +2,13 @@
 
 ### Files Created
 
-| File | Purpose |
-|------|---------|
-| `internal/lexer/token.go` | Token type definitions |
-| `internal/lexer/lexer.go` | Lexer implementation |
-| `internal/ast/ast.go` | AST node definitions |
+| File                        | Purpose                  |
+| --------------------------- | ------------------------ |
+| `internal/lexer/token.go`   | Token type definitions   |
+| `internal/lexer/lexer.go`   | Lexer implementation     |
+| `internal/ast/ast.go`       | AST node definitions     |
 | `internal/parser/parser.go` | Recursive descent parser |
-| `cmd/tacolang/main.go` | CLI entry point |
+| `cmd/tacolang/main.go`      | CLI entry point          |
 
 ---
 
@@ -440,14 +440,12 @@ type_expr     → IDENT ("(" type_expr ")")?    -- primitives, user types, Owned
               | "(" type_expr ("," type_expr)* ")" "->" type_expr  -- function type
 block         → "{" (decl NEWLINE)* expr? "}"
 expr          → pipe_expr
-pipe_expr     → assign_expr ("|>" call_expr)*
-assign_expr   → match_expr ("=" expr)?
-match_expr    → "match" expr "{" (match_arm NEWLINE?)* "}" | or_expr
-or_expr       → ... (no binary operators for now — just literal/identifier/call)
-call_expr     → primary_expr ("(" expr_list ")")?
-primary_expr  → IDENT | INT | FLOAT | "true" | "false" | "(" expr ")"
-              | macro_expr | field_access
-field_access  → primary_expr "." IDENT
+pipe_expr     → left_expr ("|>" call_expr)*
+left_expr     → match_expr | call_expr | primary_expr
+match_expr    → "match" expr "{" (match_arm NEWLINE?)* "}"
+call_expr     → primary_expr ("(" expr_list ")")? | macro_expr
+primary_expr  → field_access | "(" expr ")"
+field_access  → IDENT ("." IDENT)*
 macro_expr    → "@" IDENT ("(" expr_list ")")?
 match_arm     → pattern "=>" expr
 pattern       → IDENT ("(" pattern_list ")")?    -- variant or literal

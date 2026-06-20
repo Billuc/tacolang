@@ -210,6 +210,10 @@ func mapSymbol(r rune) (TokenKind, error) {
 		return SYMBOL_AT, nil
 	case NEWLINE:
 		return TOKEN_NEWLINE, nil
+	case ',':
+		return SYMBOL_COMMA, nil
+	case '*':
+		return SYMBOL_WILDCARD, nil
 	default:
 		return 0, errors.New("Not a simple symbol")
 	}
