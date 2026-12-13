@@ -1,68 +1,73 @@
 # tacolang
 
-## Feature / TODO list
+A toy functional language that compiles to C. This repository currently holds
+the front end: a lexer and a recursive descent parser written in Gleam.
 
-### Literals
+[`LANGUAGE_DESIGN.md`](LANGUAGE_DESIGN.md) is the language specification;
+[`docs/grammar.md`](docs/grammar.md) is the grammar it accepts.
 
-- [x] Simple integer literals
-- [x] Integer literals with underscores
-- [x] Integer literals with binary notation
-- [x] Integer literals with octal notation
-- [x] Integer literals with hexadecimal notation
+## Requirements
 
-- [x] Simple float literals
-- [x] Float literals with underscores
+- Gleam 1.18 or newer
+- Erlang/OTP (the project targets the Erlang backend)
 
-- [x] Boolean values
+## Usage
 
-- [x] Simple character literals
-- [x] Simple escaped character literals
-- [ ] Character literals with hex code
+```sh
+gleam run -- examples/test.taco        # print the AST
+gleam run -- --tokens examples/test.taco   # print the token stream
+gleam test                             # run the test suite
+```
 
-- [x] String literals
-- [x] Multiline string literals
+The process exits with `0` when the file is clean, `1` when it has problems and
+`2` when the arguments are wrong.
 
-### Types
+```
+$ gleam run -- examples/test.taco
+Program
+  SumType MyType
+    Variant Variant1
+    Variant Variant2
+      Field a: I8
+      Field b: U32
+    ...
+```
 
-- [x] Base integer types
-- [x] Base unsigned integer types
-- [x] Base float types
-- [x] Base boolean type
-- [ ] Type type
-- [ ] Error type
+Errors point at the source, and every problem in a file is reported in one run:
 
-### Type modifiers
+```
+error: Expected `=` after the binding's type, found `@`
+  --> sum.taco:2:24
+  |
+2 |     result: @Owned(I8) @own(0)
+  |                        ^
 
-- [x] Ref
-- [x] Mut
-- [x] Array
-- [ ] List
-- [ ] Owned ?
+1 error found
+```
 
-### Statements
+## Layout
 
-- [x] Declaration + assignment
-- [x] Assignment
-- [x] Walrus operator
-- [ ] Array declaration / assignment / syntax
+| Path                        | Purpose                                        |
+| --------------------------- | ---------------------------------------------- |
+| `src/tacolang.gleam`        | Public API: `parse(source)`                    |
+| `src/tacolang/token.gleam`  | Token kinds, source locations                  |
+| `src/tacolang/lexer.gleam`  | Source text to tokens, reporting lexical errors |
+| `src/tacolang/ast.gleam`    | AST node types                                 |
+| `src/tacolang/parser.gleam` | Recursive descent parser with error recovery   |
+| `src/tacolang/diagnostic.gleam` | Diagnostics and their rendered form       |
+| `src/tacolang/format.gleam` | AST to indented tree                           |
+| `src/tacolang/cli.gleam`    | Command line front end                         |
+| `examples/test.taco`        | Example program used by the tests              |
+| `docs/grammar.md`           | The syntax the parser accepts                  |
+| `LANGUAGE_DESIGN.md`        | The language specification                     |
 
-- [ ] for .. in array
-- [ ] for .. in array with index
-- [ ] for .. in mut array
-- [ ] pattern matching with if
-- [ ] defer ?
+## Parsing from code
 
-### Data structures
+```gleam
+import tacolang
 
-- [ ] Structs
-- [ ] Enums ?
-- [ ] records ?
-- [ ] trait definition
+let #(program, diagnostics) = tacolang.parse(source)
+```
 
-### Functions
-
-- [x] function definition
-- [ ] function return
-- [ ] Function type
-- [ ] trait implementation
-
+The AST is returned even when `diagnostics` is not empty: whatever could be
+recovered is kept, so tools can keep working on a file that has errors.
