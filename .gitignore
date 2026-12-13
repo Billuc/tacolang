@@ -1,17 +1,9 @@
-# Go
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-*.o
-*.a
-*.lib
-*.test
-*.out
-/target
-/go/bin/
-/go/pkg/
+# Gleam
+
+/build/
+*.beam
+*.ez
+erl_crash.dump
 
 # IDE
 .vscode/

@@ -1,3 +1,7 @@
+> **Superseded.** The lexer and parser described here were written in Go.
+> They have been replaced by the Gleam implementation in `src/tacolang/`;
+> see `docs/grammar.md` for the syntax it accepts.
+
 ## Phase 1 — Lexer & Parser
 
 ### Files Created
