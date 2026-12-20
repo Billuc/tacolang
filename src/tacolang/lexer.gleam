@@ -1,8 +1,11 @@
-//// Turns source text into tokens.
 ////
 //// The lexer never fails: lexical problems become diagnostics and scanning
 //// continues, so a single run can report every bad character in a file. The
 //// newline token is significant, because TacoLang is parsed line by line.
+////
+//// Names are classified here rather than in the parser: a name starting with an
+//// upper case letter is a type name (a type or a variant), any other name is a
+//// variable name, and a name starting with `_` is a hole.
 
 import gleam/float
 import gleam/int
@@ -12,10 +15,10 @@ import tacolang/diagnostic.{type Diagnostic, error, labelled}
 import tacolang/token.{
   type Loc, type Token, type TokenKind, AmpAmp, Arrow, At, Bang, BangEqual,
   BoolLiteral, CaseKeyword, Colon, Comma, Dot, ElseKeyword, Eof, EqualEqual,
-  Equals, FloatLiteral, FnKeyword, Greater, GreaterEqual, Hole, Identifier,
-  IntLiteral, IsKeyword, LeftBrace, LeftParen, Less, LessEqual, Loc, Minus,
+  Equals, FloatLiteral, FnKeyword, Greater, GreaterEqual, Hole, IntLiteral,
+  IsKeyword, LeftBrace, LeftParen, Less, LessEqual, LetKeyword, Loc, Minus,
   Newline, Percent, Pipe, PipePipe, Plus, RightBrace, RightParen, Slash, Star,
-  StringLiteral, Token, TypeKeyword,
+  StringLiteral, Token, TypeKeyword, TypeName, Variable,
 }
 
 type State {
@@ -71,11 +74,7 @@ fn loop(state: State) -> State {
         "+" -> loop(push(consume(state), Plus, "+", loc))
         "*" -> loop(push(consume(state), Star, "*", loc))
         "%" -> loop(push(consume(state), Percent, "%", loc))
-        "-" ->
-          case second_char(state) {
-            Ok(">") -> loop(push(consume(consume(state)), Arrow, "->", loc))
-            _ -> loop(push(consume(state), Minus, "-", loc))
-          }
+        "-" -> loop(minus_or_negative_number(state, loc))
         "/" ->
           case second_char(state) {
             Ok("/") -> loop(skip_comment(state))
@@ -125,7 +124,7 @@ fn loop(state: State) -> State {
         "\"" -> loop(read_string(consume(state), loc, ""))
         _ ->
           case is_digit(char) {
-            True -> loop(read_number(state, loc))
+            True -> loop(read_number(state, loc, False))
             False ->
               case is_ident_start(char) {
                 True -> loop(read_identifier(state, loc))
@@ -164,19 +163,40 @@ fn read_identifier(state: State, loc: Loc) -> State {
 
 fn keyword_or_identifier(text: String) -> TokenKind {
   case text {
-    "_" -> Hole
     "type" -> TypeKeyword
     "fn" -> FnKeyword
     "case" -> CaseKeyword
     "is" -> IsKeyword
     "else" -> ElseKeyword
+    "let" -> LetKeyword
     "True" -> BoolLiteral(True)
     "False" -> BoolLiteral(False)
-    _ -> Identifier(text)
+    _ ->
+      case is_hole_name(text) {
+        True -> Hole
+        False ->
+          case is_type_name(text) {
+            True -> TypeName(text)
+            False -> Variable(text)
+          }
+      }
   }
 }
 
-fn read_number(state: State, loc: Loc) -> State {
+/// An arrow, or a minus sign that belongs to the number after it.
+fn minus_or_negative_number(state: State, loc: Loc) -> State {
+  case second_char(state) {
+    Ok(">") -> loop(push(consume(consume(state)), Arrow, "->", loc))
+    Ok(next) ->
+      case is_digit(next) {
+        True -> loop(read_number(consume(state), loc, True))
+        False -> loop(push(consume(state), Minus, "-", loc))
+      }
+    Error(_) -> loop(push(consume(state), Minus, "-", loc))
+  }
+}
+
+fn read_number(state: State, loc: Loc, negative: Bool) -> State {
   let #(whole, state) = take_while(state, is_digit, "")
 
   case state.rest {
@@ -184,10 +204,16 @@ fn read_number(state: State, loc: Loc) -> State {
       case is_digit(next) {
         True -> {
           let #(fraction, state) = take_while(consume(state), is_digit, "")
-          let text = whole <> "." <> fraction
+          let text = number_text(negative, whole <> "." <> fraction)
 
-          case float.parse(text) {
-            Ok(value) -> push(state, FloatLiteral(value), text, loc)
+          case float.parse(whole <> "." <> fraction) {
+            Ok(value) ->
+              push(
+                state,
+                FloatLiteral(signed_float(negative, value)),
+                text,
+                loc,
+              )
             Error(_) -> {
               state
               |> report(error(
@@ -199,15 +225,22 @@ fn read_number(state: State, loc: Loc) -> State {
             }
           }
         }
-        False -> finish_integer(state, whole, loc)
+        False -> finish_integer(state, whole, loc, negative)
       }
-    _ -> finish_integer(state, whole, loc)
+    _ -> finish_integer(state, whole, loc, negative)
   }
 }
 
-fn finish_integer(state: State, text: String, loc: Loc) -> State {
-  case int.parse(text) {
-    Ok(value) -> push(state, IntLiteral(value), text, loc)
+fn finish_integer(
+  state: State,
+  digits: String,
+  loc: Loc,
+  negative: Bool,
+) -> State {
+  let text = number_text(negative, digits)
+
+  case int.parse(digits) {
+    Ok(value) -> push(state, IntLiteral(signed_int(negative, value)), text, loc)
     Error(_) ->
       state
       |> report(error(
@@ -216,6 +249,27 @@ fn finish_integer(state: State, text: String, loc: Loc) -> State {
         string.length(text),
       ))
       |> push(IntLiteral(0), text, loc)
+  }
+}
+
+fn number_text(negative: Bool, digits: String) -> String {
+  case negative {
+    True -> "-" <> digits
+    False -> digits
+  }
+}
+
+fn signed_int(negative: Bool, value: Int) -> Int {
+  case negative {
+    True -> -value
+    False -> value
+  }
+}
+
+fn signed_float(negative: Bool, value: Float) -> Float {
+  case negative {
+    True -> float.negate(value)
+    False -> value
   }
 }
 
@@ -319,6 +373,17 @@ fn is_digit(char: String) -> Bool {
     "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" -> True
     _ -> False
   }
+}
+
+fn is_type_name(text: String) -> Bool {
+  case string.first(text) {
+    Ok(first) -> string.lowercase(first) != first
+    Error(_) -> False
+  }
+}
+
+fn is_hole_name(text: String) -> Bool {
+  string.starts_with(text, "_")
 }
 
 fn is_ident_start(char: String) -> Bool {

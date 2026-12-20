@@ -25,19 +25,19 @@ fn contains(haystack: String, needle: String) -> Bool {
 // --- One problem per construct --------------------------------------------
 
 pub fn missing_equals_test() {
-  let message = single_message("fn f() -> I8 {\n    y: I8 @own(0)\n}\n")
-  should.be_true(contains(message, "Expected `=` after the binding's type"))
+  let message = single_message("fn f() -> I8 {\n    let y: I8 @own(0)\n}\n")
+  should.be_true(contains(message, "Expected `=` after the binding"))
 }
 
 pub fn missing_type_in_binding_test() {
-  let message = single_message("fn f() -> I8 {\n    y: = 1\n}\n")
+  let message = single_message("fn f() -> I8 {\n    let y: = 1\n}\n")
   should.be_true(contains(message, "Expected a type"))
 }
 
 pub fn missing_variant_pipe_test() {
   let message = single_message("type MyType {\n    | A\n    B\n}\n")
   should.be_true(contains(message, "`|` or `}`"))
-  should.be_true(contains(message, "found `B`"))
+  should.be_true(contains(message, "type or variant name `B`"))
 }
 
 pub fn missing_arrow_in_case_arm_test() {
@@ -80,13 +80,75 @@ pub fn missing_function_body_test() {
   should.be_true(contains(message, "`{`"))
 }
 
+// --- Names ----------------------------------------------------------------
+
+pub fn uppercase_function_name_is_rejected_test() {
+  let message = single_message("fn Foo() -> I8 {\n    1\n}\n")
+  should.be_true(contains(message, "Expected a function name"))
+  should.be_true(contains(message, "type or variant name `Foo`"))
+}
+
+pub fn lowercase_type_name_is_rejected_test() {
+  let message = single_message("type foo {\n    | X\n}\n")
+  should.be_true(contains(message, "Expected a type name"))
+  should.be_true(contains(message, "the name `foo`"))
+}
+
+pub fn lowercase_variant_name_is_rejected_test() {
+  let message = single_message("type A {\n    | x\n}\n")
+  should.be_true(contains(message, "Expected a variant name"))
+}
+
+pub fn uppercase_binding_name_is_rejected_test() {
+  let message = single_message("let X = 1\n")
+  should.be_true(contains(message, "Expected a name after `let`"))
+}
+
+pub fn underscore_prefixed_binding_name_is_a_hole_test() {
+  let message = single_message("let _x = 1\n")
+  should.be_true(contains(message, "Expected a name after `let`"))
+  should.be_true(contains(message, "`_x`"))
+}
+
+// --- Variants and signed literals -----------------------------------------
+
+pub fn nullary_variant_with_parentheses_is_rejected_test() {
+  let message = single_message("fn f() -> T {\n    X()\n}\n")
+  should.be_true(contains(message, "`X()` is not valid"))
+  should.be_true(contains(message, "without parentheses"))
+}
+
+pub fn a_minus_against_a_digit_needs_spacing_test() {
+  let message = single_message("fn f(a: I8) -> I8 {\n    a -1\n}\n")
+  should.be_true(contains(message, "belongs to the number"))
+  should.be_true(contains(message, "`a - 1`"))
+}
+
+pub fn subtraction_without_spaces_needs_spacing_test() {
+  let message = single_message("fn f(a: I8) -> I8 {\n    a-1\n}\n")
+  should.be_true(contains(message, "belongs to the number"))
+}
+
+pub fn spaced_subtraction_is_fine_test() {
+  should.equal(messages("fn f(a: I8) -> I8 {\n    a - 1\n}\n"), [])
+}
+
+pub fn wildcard_arm_is_rejected_in_favour_of_else_test() {
+  let message =
+    single_message(
+      "fn f(v: T) -> I8 {\n    case v {\n        is _ -> 1\n    }\n}\n",
+    )
+  should.be_true(contains(message, "`is _` is not valid"))
+  should.be_true(contains(message, "`else`"))
+}
+
 // --- Recovery -------------------------------------------------------------
 
 pub fn every_broken_line_is_reported_test() {
   let source =
     "fn f() -> I8 {\n"
-    <> "    y: I8 @own(0)\n"
-    <> "    z: I8 @own(0)\n"
+    <> "    let y: I8 @own(0)\n"
+    <> "    let z: I8 @own(0)\n"
     <> "}\n"
 
   should.equal(list.length(messages(source)), 2)
@@ -143,6 +205,10 @@ pub fn garbage_terminates_test() {
     "type A {\n    | B(\n",
     "fn f(x: ) -> I8 { }",
     "|",
+    "let",
+    "let =",
+    "X()",
+    "-",
   ]
 
   list.each(broken, fn(source) {
@@ -159,22 +225,19 @@ pub fn missing_file_is_not_a_parse_problem_test() {
 // --- Rendering ------------------------------------------------------------
 
 pub fn rendered_diagnostic_points_at_the_problem_test() {
-  let source = "fn f() -> I8 {\n    y: I8 @own(0)\n}\n"
+  let source = "fn f() -> I8 {\n    let y: I8 @own(0)\n}\n"
   let #(_, diagnostics) = tacolang.parse(source)
 
   let rendered = diagnostic.render(source, "test.taco", diagnostics)
 
-  should.be_true(contains(
-    rendered,
-    "error: Expected `=` after the binding's type",
-  ))
-  should.be_true(contains(rendered, "--> test.taco:2:11"))
-  should.be_true(contains(rendered, "2 |     y: I8 @own(0)"))
-  should.be_true(contains(rendered, "  |           ^"))
+  should.be_true(contains(rendered, "error: Expected `=` after the binding"))
+  should.be_true(contains(rendered, "--> test.taco:2:15"))
+  should.be_true(contains(rendered, "2 |     let y: I8 @own(0)"))
+  should.be_true(contains(rendered, "  |" <> string.repeat(" ", 15) <> "^"))
 }
 
 pub fn rendered_diagnostics_are_separated_test() {
-  let source = "fn f() -> I8 {\n    a: I8 @x\n    b: I8 @y\n}\n"
+  let source = "fn f() -> I8 {\n    let a: I8 @x\n    let b: I8 @y\n}\n"
   let #(_, diagnostics) = tacolang.parse(source)
 
   let rendered = diagnostic.render(source, "test.taco", diagnostics)

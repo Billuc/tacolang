@@ -155,11 +155,35 @@ pub fn type_macro_annotation_test() {
   )
 }
 
-// --- Blocks and statements ------------------------------------------------
+// --- let, bindings and assignment ----------------------------------------
+
+pub fn let_binding_with_annotation_test() {
+  should.equal(
+    dump("let answer: I8 = 42\n"),
+    lines([
+      "Program",
+      "  Binding answer: I8",
+      "    Int 42",
+    ]),
+  )
+}
+
+pub fn let_binding_without_annotation_test() {
+  should.equal(
+    dump("let answer = 42\n"),
+    lines([
+      "Program",
+      "  Binding answer",
+      "    Int 42",
+    ]),
+  )
+}
 
 pub fn binding_and_assignment_test() {
   should.equal(
-    dump("fn sum() -> I8 {\n    r: @Owned(I8) = @own(0)\n    r = 1\n    r\n}\n"),
+    dump(
+      "fn sum() -> I8 {\n    let r: @Owned(I8) = @own(0)\n    r = 1\n    r\n}\n",
+    ),
     lines([
       "Program",
       "  Fn sum",
@@ -179,7 +203,7 @@ pub fn binding_and_assignment_test() {
 }
 
 pub fn block_without_tail_test() {
-  let declaration = parse_fn("fn f() {\n    r: I8 = 1\n}\n")
+  let declaration = parse_fn("fn f() {\n    let r: I8 = 1\n}\n")
   should.equal(declaration.body.tail, None)
   should.equal(list.length(declaration.body.statements), 1)
 }
@@ -214,6 +238,16 @@ pub fn nested_blocks_test() {
         _ -> panic as "expected a nested block expression"
       }
     _ -> panic as "expected a block expression"
+  }
+}
+
+pub fn assignment_without_let_test() {
+  // Without `let` there is no declaration: `x = 1` stores into an existing name.
+  let declaration = parse_fn("fn f() -> I8 {\n    x = 1\n    x\n}\n")
+
+  case declaration.body.statements {
+    [ast.Assignment(_, ast.Var(_, "x"), _)] -> Nil
+    _ -> panic as "expected an assignment to x"
   }
 }
 
@@ -286,6 +320,58 @@ pub fn case_arm_pattern_kinds_test() {
   }
 }
 
+pub fn negative_literal_pattern_test() {
+  let declaration =
+    parse_fn(
+      "fn f(x: I8) -> I8 {\n"
+      <> "    case x {\n"
+      <> "        is -1 -> { 0 }\n"
+      <> "        else -> { 1 }\n"
+      <> "    }\n"
+      <> "}\n",
+    )
+
+  case block_tail(declaration.body) {
+    ast.CaseExpr(_, _, [arm, ..]) ->
+      case arm {
+        ast.IsArm(_, ast.IntPattern(_, value), _) -> should.equal(value, -1)
+        _ -> panic as "expected an is arm with a negative literal pattern"
+      }
+    _ -> panic as "expected a case expression"
+  }
+}
+
+pub fn wildcard_subpattern_test() {
+  should.equal(
+    dump(
+      "fn f(v: T) -> I8 {\n"
+      <> "    case v {\n"
+      <> "        is Variant2(a, _) -> { a }\n"
+      <> "        else -> { 0 }\n"
+      <> "    }\n"
+      <> "}\n",
+    ),
+    lines([
+      "Program",
+      "  Fn f",
+      "    Param v: T",
+      "    Returns I8",
+      "    Block",
+      "      Tail",
+      "        Case",
+      "          Var v",
+      "          Arm Variant2(a, _)",
+      "            BlockExpr",
+      "              Tail",
+      "                Var a",
+      "          Arm else",
+      "            BlockExpr",
+      "              Tail",
+      "                Int 0",
+    ]),
+  )
+}
+
 // --- Expressions ----------------------------------------------------------
 
 pub fn operator_precedence_test() {
@@ -324,7 +410,7 @@ pub fn parentheses_override_precedence_test() {
   )
 }
 
-pub fn unary_operators_test() {
+pub fn negative_literal_test() {
   should.equal(
     dump("fn f() -> I8 {\n    -1\n}\n"),
     lines([
@@ -333,11 +419,28 @@ pub fn unary_operators_test() {
       "    Returns I8",
       "    Block",
       "      Tail",
-      "        UnaryOp -",
-      "          Int 1",
+      "        Int -1",
     ]),
   )
+}
 
+pub fn negation_of_a_name_test() {
+  should.equal(
+    dump("fn f(x: I8) -> I8 {\n    -x\n}\n"),
+    lines([
+      "Program",
+      "  Fn f",
+      "    Param x: I8",
+      "    Returns I8",
+      "    Block",
+      "      Tail",
+      "        UnaryOp -",
+      "          Var x",
+    ]),
+  )
+}
+
+pub fn logical_not_test() {
   should.equal(
     dump("fn f() -> Bool {\n    !True\n}\n"),
     lines([
@@ -348,6 +451,23 @@ pub fn unary_operators_test() {
       "      Tail",
       "        UnaryOp !",
       "          Bool True",
+    ]),
+  )
+}
+
+pub fn spaced_subtraction_is_a_binary_operator_test() {
+  should.equal(
+    dump("fn f(a: I8) -> I8 {\n    a - 1\n}\n"),
+    lines([
+      "Program",
+      "  Fn f",
+      "    Param a: I8",
+      "    Returns I8",
+      "    Block",
+      "      Tail",
+      "        BinOp -",
+      "          Var a",
+      "          Int 1",
     ]),
   )
 }
@@ -378,6 +498,23 @@ pub fn labelled_macro_arguments_test() {
       "                MacroCall @mutref",
       "                  Arg",
       "                    Var result",
+    ]),
+  )
+}
+
+pub fn hole_with_an_underscore_prefix_test() {
+  should.equal(
+    dump("fn f() -> I8 {\n    g(_value)\n}\n"),
+    lines([
+      "Program",
+      "  Fn f",
+      "    Returns I8",
+      "    Block",
+      "      Tail",
+      "        Call",
+      "          Var g",
+      "          Arg",
+      "            Hole",
     ]),
   )
 }
@@ -426,22 +563,46 @@ pub fn string_literal_test() {
   )
 }
 
-// --- Top level statements -------------------------------------------------
+// --- Variants in expressions ---------------------------------------------
 
-pub fn top_level_binding_test() {
+pub fn nullary_variant_is_written_bare_test() {
   should.equal(
-    dump("answer: I8 = 42\n"),
+    dump("fn f() -> T {\n    X\n}\n"),
     lines([
       "Program",
-      "  Binding answer: I8",
-      "    Int 42",
+      "  Fn f",
+      "    Returns T",
+      "    Block",
+      "      Tail",
+      "        Var X",
     ]),
   )
 }
 
+pub fn variant_with_fields_is_called_test() {
+  should.equal(
+    dump("fn f() -> T {\n    Y(1)\n}\n"),
+    lines([
+      "Program",
+      "  Fn f",
+      "    Returns T",
+      "    Block",
+      "      Tail",
+      "        Call",
+      "          Var Y",
+      "          Arg",
+      "            Int 1",
+    ]),
+  )
+}
+
+// --- Top level statements -------------------------------------------------
+
 pub fn multiple_top_level_items_test() {
   let program =
-    parse("type A {\n    | X\n}\n\nfn f() -> I8 {\n    1\n}\n\nanswer = 42\n")
+    parse(
+      "type A {\n    | X\n}\n\nfn f() -> I8 {\n    1\n}\n\nlet answer = 42\n",
+    )
 
   should.equal(list.length(program.items), 3)
 }
@@ -514,7 +675,7 @@ pub fn empty_case_test() {
 
 pub fn field_assignment_test() {
   should.equal(
-    dump("fn f() -> I8 {\n    p.field = 1\n    -1\n}\n"),
+    dump("fn f() -> I8 {\n    p.field = 1\n    p\n}\n"),
     lines([
       "Program",
       "  Fn f",
@@ -525,18 +686,7 @@ pub fn field_assignment_test() {
       "          Var p",
       "        Int 1",
       "      Tail",
-      "        UnaryOp -",
-      "          Int 1",
+      "        Var p",
     ]),
   )
-}
-
-pub fn untyped_binding_is_an_assignment_test() {
-  // `x = 1` mutates an existing name; only `x: T = 1` declares one.
-  let declaration = parse_fn("fn f() -> I8 {\n    x = 1\n    x\n}\n")
-
-  case declaration.body.statements {
-    [ast.Assignment(_, ast.Var(_, "x"), _)] -> Nil
-    _ -> panic as "expected an assignment to x"
-  }
 }

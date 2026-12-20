@@ -10,7 +10,8 @@ import tacolang/format
 const vocabulary = [
   "type", "fn", "case", "is", "else", "True", "False", "_", "|", "@", "(", ")",
   "{", "}", ",", ":", "=", "->", ".", "+", "-", "*", "/", "%", "==", "<", "&&",
-  "one", "Two", "3", "4.5", "\"s\"", "@own", "@loop", "// note",
+  "one", "Two", "3", "4.5", "-1", "\"s\"", "@own", "@loop", "// note", "let",
+  "_x", "X()",
 ]
 
 /// A tiny deterministic generator, so failures are reproducible.

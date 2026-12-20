@@ -6,9 +6,10 @@ import tacolang/lexer
 import tacolang/token.{
   type TokenKind, AmpAmp, Arrow, At, Bang, BangEqual, BoolLiteral, CaseKeyword,
   Colon, Comma, Dot, ElseKeyword, Eof, EqualEqual, Equals, FloatLiteral,
-  FnKeyword, Greater, GreaterEqual, Hole, Identifier, IntLiteral, IsKeyword,
-  LeftBrace, LeftParen, Less, LessEqual, Minus, Newline, Percent, Pipe, PipePipe,
-  Plus, RightBrace, RightParen, Slash, Star, StringLiteral, TypeKeyword,
+  FnKeyword, Greater, GreaterEqual, Hole, IntLiteral, IsKeyword, LeftBrace,
+  LeftParen, Less, LessEqual, LetKeyword, Minus, Newline, Percent, Pipe,
+  PipePipe, Plus, RightBrace, RightParen, Slash, Star, StringLiteral,
+  TypeKeyword, TypeName, Variable,
 }
 
 fn kinds(source: String) -> List(TokenKind) {
@@ -29,21 +30,21 @@ fn single_diagnostic(source: String) -> diagnostic.Diagnostic {
 // --- Token kinds ----------------------------------------------------------
 
 pub fn keywords_test() {
-  should.equal(kinds("type fn case is else True False _"), [
+  should.equal(kinds("type fn case is else let True False"), [
     TypeKeyword,
     FnKeyword,
     CaseKeyword,
     IsKeyword,
     ElseKeyword,
+    LetKeyword,
     BoolLiteral(True),
     BoolLiteral(False),
-    Hole,
     Eof,
   ])
 }
 
 pub fn symbols_test() {
-  should.equal(kinds("( ) { } , : = -> | @ . + - * / %"), [
+  should.equal(kinds("( ) { } , : = -> | @ . + * / %"), [
     LeftParen,
     RightParen,
     LeftBrace,
@@ -56,7 +57,6 @@ pub fn symbols_test() {
     At,
     Dot,
     Plus,
-    Minus,
     Star,
     Slash,
     Percent,
@@ -65,7 +65,7 @@ pub fn symbols_test() {
 }
 
 pub fn operators_test() {
-  should.equal(kinds("== != < <= > >= && || !"), [
+  should.equal(kinds("== != < <= > >= && || ! -"), [
     EqualEqual,
     BangEqual,
     Less,
@@ -75,6 +75,7 @@ pub fn operators_test() {
     AmpAmp,
     PipePipe,
     Bang,
+    Minus,
     Eof,
   ])
 }
@@ -93,13 +94,64 @@ pub fn string_escapes_test() {
   should.equal(kinds("\"a\\nb\""), [StringLiteral("a\nb"), Eof])
 }
 
-pub fn identifiers_test() {
-  should.equal(kinds("my_func _private a1"), [
-    Identifier("my_func"),
-    Identifier("_private"),
-    Identifier("a1"),
+// --- Name classification --------------------------------------------------
+
+pub fn variable_names_test() {
+  should.equal(kinds("my_func a1 field"), [
+    Variable("my_func"),
+    Variable("a1"),
+    Variable("field"),
     Eof,
   ])
+}
+
+pub fn type_and_variant_names_test() {
+  should.equal(kinds("MyType Variant1 I8"), [
+    TypeName("MyType"),
+    TypeName("Variant1"),
+    TypeName("I8"),
+    Eof,
+  ])
+}
+
+pub fn a_bare_underscore_is_a_hole_test() {
+  should.equal(kinds("_"), [Hole, Eof])
+}
+
+pub fn underscore_prefixed_names_are_holes_test() {
+  should.equal(kinds("_value _Foo"), [Hole, Hole, Eof])
+}
+
+// --- Signed literals ------------------------------------------------------
+
+pub fn negative_integers_are_one_literal_test() {
+  should.equal(kinds("-1"), [IntLiteral(-1), Eof])
+}
+
+pub fn negative_floats_are_one_literal_test() {
+  should.equal(kinds("-2.5"), [FloatLiteral(-2.5), Eof])
+}
+
+pub fn a_spaced_minus_is_an_operator_test() {
+  should.equal(kinds("- 1"), [Minus, IntLiteral(1), Eof])
+}
+
+pub fn subtraction_with_spaces_test() {
+  should.equal(kinds("a - 1"), [Variable("a"), Minus, IntLiteral(1), Eof])
+}
+
+pub fn a_minus_against_a_digit_belongs_to_the_number_test() {
+  should.equal(kinds("a -1"), [Variable("a"), IntLiteral(-1), Eof])
+  should.equal(kinds("a-1"), [Variable("a"), IntLiteral(-1), Eof])
+}
+
+pub fn double_negation_test() {
+  should.equal(kinds("1 - -1"), [IntLiteral(1), Minus, IntLiteral(-1), Eof])
+  should.equal(kinds("1--1"), [IntLiteral(1), Minus, IntLiteral(-1), Eof])
+}
+
+pub fn arrow_is_not_a_signed_number_test() {
+  should.equal(kinds("-> I8"), [Arrow, TypeName("I8"), Eof])
 }
 
 // --- Layout ---------------------------------------------------------------
@@ -129,7 +181,7 @@ pub fn line_and_column_test() {
   should.equal(list.map(tokens, fn(token) { #(token.kind, token.loc) }), [
     #(FnKeyword, token.Loc(1, 1)),
     #(Newline, token.Loc(1, 3)),
-    #(Identifier("foo"), token.Loc(2, 3)),
+    #(Variable("foo"), token.Loc(2, 3)),
     #(Eof, token.Loc(2, 6)),
   ])
 }

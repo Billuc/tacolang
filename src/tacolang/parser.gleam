@@ -6,6 +6,10 @@
 //// Parsing never panics. Every failure records a `Diagnostic`, moves the parser
 //// to the next line, and lets the surrounding loop carry on, so one run reports
 //// as many problems as possible.
+////
+//// The lexer has already classified every name as a variable name, a type name
+//// or a hole, so each grammar position asks for the class it needs rather than
+//// inspecting spelling.
 
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -16,10 +20,10 @@ import tacolang/diagnostic.{type Diagnostic, error}
 import tacolang/token.{
   type Loc, type Token, type TokenKind, AmpAmp, Arrow, At, Bang, BangEqual,
   BoolLiteral, CaseKeyword, Colon, Comma, Dot, ElseKeyword, Eof, EqualEqual,
-  Equals, FloatLiteral, FnKeyword, Greater, GreaterEqual, Hole, Identifier,
-  IntLiteral, IsKeyword, LeftBrace, LeftParen, Less, LessEqual, Loc, Minus,
+  Equals, FloatLiteral, FnKeyword, Greater, GreaterEqual, Hole, IntLiteral,
+  IsKeyword, LeftBrace, LeftParen, Less, LessEqual, LetKeyword, Loc, Minus,
   Newline, Percent, Pipe, PipePipe, Plus, RightBrace, RightParen, Slash, Star,
-  StringLiteral, TypeKeyword, eof_token,
+  StringLiteral, TypeKeyword, TypeName, Variable, eof_token,
 }
 
 pub type Parser {
@@ -71,7 +75,7 @@ fn parse_item(parser: Parser) -> Step(ast.Item) {
 
 fn parse_type_decl(parser: Parser) -> Step(ast.TypeDecl) {
   use #(keyword, parser) <- result.try(expect(parser, TypeKeyword, "`type`"))
-  use #(name, parser) <- result.try(expect_ident(parser, "a type name"))
+  use #(name, parser) <- result.try(expect_type_name(parser, "a type name"))
   use #(params, parser) <- result.try(parse_type_params(parser))
 
   let token = peek(parser)
@@ -120,7 +124,7 @@ fn parse_type_params(parser: Parser) -> Step(List(String)) {
 }
 
 fn parse_type_parameter(parser: Parser) -> Step(String) {
-  use #(token, parser) <- result.try(expect_ident(
+  use #(token, parser) <- result.try(expect_variable(
     parser,
     "a type parameter name",
   ))
@@ -150,7 +154,7 @@ fn parse_variants(
 }
 
 fn parse_variant(parser: Parser) -> Step(ast.Variant) {
-  use #(name, parser) <- result.try(expect_ident(parser, "a variant name"))
+  use #(name, parser) <- result.try(expect_type_name(parser, "a variant name"))
 
   case peek(parser).kind {
     LeftParen -> {
@@ -171,7 +175,7 @@ fn parse_variant(parser: Parser) -> Step(ast.Variant) {
 }
 
 fn parse_field(parser: Parser) -> Step(ast.Field) {
-  use #(name, parser) <- result.try(expect_ident(parser, "a field name"))
+  use #(name, parser) <- result.try(expect_variable(parser, "a field name"))
   use #(_, parser) <- result.try(expect(
     parser,
     Colon,
@@ -185,7 +189,7 @@ fn parse_field(parser: Parser) -> Step(ast.Field) {
 
 fn parse_fn_decl(parser: Parser) -> Step(ast.FnDecl) {
   use #(keyword, parser) <- result.try(expect(parser, FnKeyword, "`fn`"))
-  use #(name, parser) <- result.try(expect_ident(parser, "a function name"))
+  use #(name, parser) <- result.try(expect_variable(parser, "a function name"))
   use #(_, parser) <- result.try(expect(
     parser,
     LeftParen,
@@ -207,7 +211,7 @@ fn parse_fn_decl(parser: Parser) -> Step(ast.FnDecl) {
 }
 
 fn parse_param(parser: Parser) -> Step(ast.Param) {
-  use #(name, parser) <- result.try(expect_ident(parser, "a parameter name"))
+  use #(name, parser) <- result.try(expect_variable(parser, "a parameter name"))
   use #(_, parser) <- result.try(expect(
     parser,
     Colon,
@@ -236,14 +240,15 @@ fn parse_type_expr(parser: Parser) -> Step(ast.TypeExpr) {
   case token.kind {
     At -> {
       let #(_, parser) = advance(parser)
-      use #(name, parser) <- result.try(expect_ident(
+      use #(name, parser) <- result.try(expect_type_name(
         parser,
         "a type macro name",
       ))
       use #(args, parser) <- result.try(parse_type_args(parser))
       Ok(#(ast.MacroType(name.loc, name.lexeme, args), parser))
     }
-    Identifier(_) -> {
+    // Both cases are legal here: `I8` is a type and `a` is a type parameter.
+    TypeName(_) | Variable(_) -> {
       let #(name, parser) = advance(parser)
       use #(args, parser) <- result.try(parse_type_args(parser))
       Ok(#(ast.NamedType(name.loc, name.lexeme, args), parser))
@@ -317,31 +322,35 @@ fn split_tail(
 }
 
 fn parse_stmt(parser: Parser) -> Step(ast.Stmt) {
-  let token = peek(parser)
-
-  case token.kind {
-    Identifier(_) ->
-      case peek_ahead(parser, 1).kind {
-        Colon -> parse_typed_binding(parser)
-        _ -> parse_expr_statement(parser)
-      }
+  case peek(parser).kind {
+    LetKeyword -> parse_let_binding(parser)
     _ -> parse_expr_statement(parser)
   }
 }
 
-fn parse_typed_binding(parser: Parser) -> Step(ast.Stmt) {
-  use #(name, parser) <- result.try(expect_ident(parser, "a name"))
-  use #(_, parser) <- result.try(expect(parser, Colon, "`:` after the name"))
-  use #(annotation, parser) <- result.try(parse_type_expr(parser))
-  use #(_, parser) <- result.try(expect(
+fn parse_let_binding(parser: Parser) -> Step(ast.Stmt) {
+  let #(keyword, parser) = advance(parser)
+  use #(name, parser) <- result.try(expect_variable(
     parser,
-    Equals,
-    "`=` after the binding's type",
+    "a name after `let`",
   ))
+  use #(annotation, parser) <- result.try(parse_optional_annotation(parser))
+  use #(_, parser) <- result.try(expect(parser, Equals, "`=` after the binding"))
   use #(value, parser) <- result.try(parse_expr(parser))
   use #(_, parser) <- result.try(expect_line_end(parser, "after the binding"))
 
-  Ok(#(ast.Binding(name.loc, name.lexeme, Some(annotation), value), parser))
+  Ok(#(ast.Binding(keyword.loc, name.lexeme, annotation, value), parser))
+}
+
+fn parse_optional_annotation(parser: Parser) -> Step(Option(ast.TypeExpr)) {
+  case peek(parser).kind {
+    Colon -> {
+      let #(_, parser) = advance(parser)
+      use #(annotation, parser) <- result.try(parse_type_expr(parser))
+      Ok(#(Some(annotation), parser))
+    }
+    _ -> Ok(#(None, parser))
+  }
 }
 
 fn parse_expr_statement(parser: Parser) -> Step(ast.Stmt) {
@@ -470,7 +479,7 @@ fn postfix_loop(parser: Parser, target: ast.Expr) -> Step(ast.Expr) {
   case token.kind {
     Dot -> {
       let #(_, parser) = advance(parser)
-      use #(field, parser) <- result.try(expect_ident(parser, "a field name"))
+      use #(field, parser) <- result.try(expect_variable(parser, "a field name"))
       postfix_loop(parser, ast.FieldAccess(token.loc, target, field.lexeme))
     }
     LeftParen -> {
@@ -511,10 +520,31 @@ fn parse_primary(parser: Parser) -> Step(ast.Expr) {
       let #(_, parser) = advance(parser)
       Ok(#(ast.Hole(token.loc), parser))
     }
-    Identifier(name) -> {
+    Variable(name) -> {
       let #(_, parser) = advance(parser)
       Ok(#(ast.Var(token.loc, name), parser))
     }
+    TypeName(name) ->
+      case is_empty_call(parser) {
+        // A variant with no fields is written without parentheses.
+        True ->
+          Error(fail_message(
+            parser,
+            error(
+              "`"
+                <> name
+                <> "()` is not valid: a type or variant name with no fields is written without parentheses, as `"
+                <> name
+                <> "`",
+              peek_ahead(parser, 1).loc,
+              1,
+            ),
+          ))
+        False -> {
+          let #(_, parser) = advance(parser)
+          Ok(#(ast.Var(token.loc, name), parser))
+        }
+      }
     LeftParen -> {
       let #(_, parser) = advance(parser)
       use #(expression, parser) <- result.try(parse_expr(parser))
@@ -531,7 +561,7 @@ fn parse_primary(parser: Parser) -> Step(ast.Expr) {
     }
     At -> {
       let #(_, parser) = advance(parser)
-      use #(name, parser) <- result.try(expect_ident(parser, "a macro name"))
+      use #(name, parser) <- result.try(expect_variable(parser, "a macro name"))
 
       case peek(parser).kind {
         LeftParen -> {
@@ -552,6 +582,19 @@ fn parse_primary(parser: Parser) -> Step(ast.Expr) {
   }
 }
 
+/// `X(` followed by `)` is the empty argument list of something that has no
+/// fields to give it.
+fn is_empty_call(parser: Parser) -> Bool {
+  case peek_ahead(parser, 1).kind {
+    LeftParen ->
+      case peek_ahead(parser, 2).kind {
+        RightParen -> True
+        _ -> False
+      }
+    _ -> False
+  }
+}
+
 fn parse_args(parser: Parser) -> Step(List(ast.Arg)) {
   case peek(parser).kind {
     RightParen -> Ok(#([], parser))
@@ -561,7 +604,7 @@ fn parse_args(parser: Parser) -> Step(List(ast.Arg)) {
 
 fn parse_arg(parser: Parser) -> Step(ast.Arg) {
   case peek(parser).kind {
-    Identifier(label) ->
+    Variable(label) ->
       case peek_ahead(parser, 1).kind {
         Colon -> {
           let #(_, parser) = advance(parser)
@@ -629,15 +672,33 @@ fn parse_arms(parser: Parser, acc: List(ast.Arm)) -> Step(List(ast.Arm)) {
 
 fn parse_is_arm(parser: Parser) -> Step(ast.Arm) {
   use #(pattern, parser) <- result.try(parse_pattern(parser))
-  use #(arrow, parser) <- result.try(expect(
-    parser,
-    Arrow,
-    "`->` after the pattern",
-  ))
-  use #(body, parser) <- result.try(parse_expr(parser))
-  use #(_, parser) <- result.try(expect_line_end(parser, "after the case arm"))
 
-  Ok(#(ast.IsArm(arrow.loc, pattern, body), parser))
+  case pattern {
+    // `else` is the catch-all arm, so a wildcard arm has no meaning.
+    ast.WildcardPattern(loc) ->
+      Error(fail_message(
+        parser,
+        error(
+          "`is _` is not valid: an arm that matches anything is written `else`",
+          loc,
+          1,
+        ),
+      ))
+    _ -> {
+      use #(arrow, parser) <- result.try(expect(
+        parser,
+        Arrow,
+        "`->` after the pattern",
+      ))
+      use #(body, parser) <- result.try(parse_expr(parser))
+      use #(_, parser) <- result.try(expect_line_end(
+        parser,
+        "after the case arm",
+      ))
+
+      Ok(#(ast.IsArm(arrow.loc, pattern, body), parser))
+    }
+  }
 }
 
 fn parse_else_arm(parser: Parser, keyword: Token) -> Step(ast.Arm) {
@@ -668,7 +729,8 @@ fn parse_pattern(parser: Parser) -> Step(ast.Pattern) {
       let #(_, parser) = advance(parser)
       Ok(#(ast.FloatPattern(token.loc, value), parser))
     }
-    Identifier(name) -> {
+    // `Variant` names a variant, `value` binds a new name.
+    TypeName(name) -> {
       let #(_, parser) = advance(parser)
 
       case peek(parser).kind {
@@ -685,22 +747,14 @@ fn parse_pattern(parser: Parser) -> Step(ast.Pattern) {
           ))
           Ok(#(ast.ConstructorPattern(token.loc, name, args), parser))
         }
-        _ ->
-          case starts_uppercase(name) {
-            // `Variant` names a variant, `value` binds a new name.
-            True -> Ok(#(ast.ConstructorPattern(token.loc, name, []), parser))
-            False -> Ok(#(ast.NamePattern(token.loc, name), parser))
-          }
+        _ -> Ok(#(ast.ConstructorPattern(token.loc, name, []), parser))
       }
     }
+    Variable(name) -> {
+      let #(_, parser) = advance(parser)
+      Ok(#(ast.NamePattern(token.loc, name), parser))
+    }
     _ -> unexpected(parser, token, "a pattern")
-  }
-}
-
-fn starts_uppercase(name: String) -> Bool {
-  case string.first(name) {
-    Ok(first) -> string.lowercase(first) != first
-    Error(_) -> False
   }
 }
 
@@ -782,11 +836,20 @@ fn expect(parser: Parser, kind: TokenKind, expected: String) -> Step(Token) {
   }
 }
 
-fn expect_ident(parser: Parser, expected: String) -> Step(Token) {
+fn expect_variable(parser: Parser, expected: String) -> Step(Token) {
   let token = peek(parser)
 
   case token.kind {
-    Identifier(_) -> Ok(advance(parser))
+    Variable(_) -> Ok(advance(parser))
+    _ -> unexpected(parser, token, expected)
+  }
+}
+
+fn expect_type_name(parser: Parser, expected: String) -> Step(Token) {
+  let token = peek(parser)
+
+  case token.kind {
+    TypeName(_) -> Ok(advance(parser))
     _ -> unexpected(parser, token, expected)
   }
 }
@@ -821,13 +884,40 @@ fn unexpected(parser: Parser, found: Token, expected: String) -> Step(a) {
 }
 
 fn fail(parser: Parser, found: Token, expected: String) -> Parser {
-  let diagnostic =
-    error(
-      "Expected " <> expected <> ", found " <> token.found(found),
-      found.loc,
-      string.length(found.lexeme),
-    )
+  let message =
+    "Expected "
+    <> expected
+    <> ", found "
+    <> token.found(found)
+    <> minus_hint(found)
 
+  fail_message(parser, error(message, found.loc, string.length(found.lexeme)))
+}
+
+/// A minus sign written directly against a digit belongs to the number, so a
+/// subtraction that reads as a negative literal is worth its own note rather
+/// than a bare "expected" message.
+fn minus_hint(found: Token) -> String {
+  case found.kind {
+    IntLiteral(value) ->
+      case value < 0 {
+        True -> minus_hint_text()
+        False -> ""
+      }
+    FloatLiteral(value) ->
+      case value <. 0.0 {
+        True -> minus_hint_text()
+        False -> ""
+      }
+    _ -> ""
+  }
+}
+
+fn minus_hint_text() -> String {
+  " (a minus sign directly before a digit belongs to the number, so subtraction is written with spaces: `a - 1`)"
+}
+
+fn fail_message(parser: Parser, diagnostic: Diagnostic) -> Parser {
   recover(record(parser, diagnostic))
 }
 

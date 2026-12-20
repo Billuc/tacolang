@@ -1,7 +1,7 @@
 //// Tokens produced by the lexer.
 ////
-//// Every token records the source location of its first character so that
-//// the parser and the diagnostic renderer can point at the exact spot.
+//// Every token records the source location of its first character so that the
+//// parser and the diagnostic renderer can point at the exact spot.
 
 /// A one-based source position. `column` counts characters, not bytes.
 pub type Loc {
@@ -19,8 +19,16 @@ pub type TokenKind {
   StringLiteral(value: String)
   BoolLiteral(value: Bool)
 
-  // Names
-  Identifier(name: String)
+  // Names. The lexer decides which class a name belongs to from its first
+  // character, so the parser never has to guess.
+  /// A name starting with a lower case letter: a variable, parameter, field,
+  /// label, function or value macro.
+  Variable(name: String)
+  /// A name starting with an upper case letter: a type or a variant. The lexer
+  /// cannot tell those two apart, so only the type checker can.
+  TypeName(name: String)
+  /// `_`, or any name starting with `_`.
+  Hole
 
   // Keywords
   TypeKeyword
@@ -28,6 +36,7 @@ pub type TokenKind {
   CaseKeyword
   IsKeyword
   ElseKeyword
+  LetKeyword
 
   // Punctuation
   LeftParen
@@ -41,7 +50,6 @@ pub type TokenKind {
   Pipe
   At
   Dot
-  Hole
 
   // Operators
   Plus
@@ -77,6 +85,8 @@ pub fn found(token: Token) -> String {
     Eof -> "end of file"
     Newline -> "a line break"
     StringLiteral(_) -> "a string"
+    TypeName(name) -> "the type or variant name `" <> name <> "`"
+    Variable(name) -> "the name `" <> name <> "`"
     _ -> "`" <> token.lexeme <> "`"
   }
 }

@@ -29,12 +29,13 @@ phases are meant to enforce.
 - Files are UTF-8. Line endings may be `\n`, `\r\n` or `\r`; they all behave
   the same.
 - Only single line comments exist, from `//` to the end of the line.
-- The language is parsed line by line. A newline ends a statement, a type
-  variant and a case arm. There are no semicolons.
+- The language is parsed line by line. A newline ends a statement and a type
+  variant. There are no semicolons.
+  - A case arm also ends at the end of its line, unless its body is a block: a
+    `{ ... }` block carries its own newlines, so an arm whose body is a block
+    spans as many lines as that block.
   - A parameter list, argument list, type argument list or variant field list
-    must stay on one line.
-  - A `case` expression and a `{ ... }` block contain their own newlines, so
-    they may span lines.
+    must stay on one line. Lifting this is tracked in issue #3.
   - Blank lines are ignored.
 
 ## 2. Naming conventions
@@ -48,8 +49,21 @@ phases are meant to enforce.
 | Functions and macros | snake_case | `add`, `@own` |
 | Modules | file path, forward slashes | `bar/foo` |
 
-Case matters to the parser in one place: a pattern name starting with an
-upper case letter is a variant constructor, any other name binds a value.
+The lexer classifies every name by its first character, and the parser relies on
+that classification instead of guessing from context:
+
+- a name starting with an upper case letter is a *type name*, which means a type
+  or a variant, as in `List` or `Some`;
+- any other name is a *variable name*, which means a variable, parameter, field,
+  label, function or value macro, as in `sum` or `@own`;
+- a name starting with `_` is a hole rather than a name: `_`, `_value` and
+  `_Foo` are all holes.
+
+Both types and variants are therefore in one class, and the parser cannot tell
+them apart — only the type checker can. `List(a)` in a type position is the type
+`List`; `List(x)` in an expression is the variant. Using one where the other
+belongs is a type error. Names are consequently not free-form: a lowercase type
+name or an uppercase function name is a parse error.
 
 ## 3. Values and primitive types
 
@@ -61,11 +75,21 @@ upper case letter is a variant constructor, any other name binds a value.
 | `Bool` | `True` and `False` |
 | `String` | text; literals are written `"like this"` |
 
-Integer and float literals are written in decimal. A leading `-` is the prefix
-negation operator, not part of the literal, so `-1` is an application of `-` to
-`1`. String literals support the escapes `\n`, `\t`, `\r`, `\0`, `\\` and `\"`.
+Integer and float literals are written in decimal, and a minus sign directly
+before a digit belongs to the literal: `-1` is a single integer literal, not the
+negation operator applied to `1`. That makes `-128` representable for `I8`,
+where negation could not express it because `128` does not fit, and it lets a
+pattern match a negative number directly.
 
-`True` and `False` are keywords and produce `Bool` values.
+The price is that `a -1`, and equally `a-1`, is `a` followed by `-1`, so a
+subtraction must be spaced as `a - 1`. The parser reports that with its own
+error rather than a generic one.
+
+String literals support the escapes `\n`, `\t`, `\r`, `\0`, `\\` and `\"`.
+
+`True` and `False` are keywords and produce `Bool` values. Whether they should
+instead be variants of a `Bool` type declared in a prelude is open; see issue
+#5.
 
 ## 4. Types
 
@@ -79,8 +103,9 @@ List(a)             a declared type with arguments
 @MutRef(I32)        the mutable borrow type
 ```
 
-A type parameter is written as a lowercase name and looks exactly like a type
-name to the parser; telling them apart belongs to the type checker.
+A type parameter is written as a lowercase name and is therefore a variable name
+to the lexer; inside a type it is what a lowercase name means. Telling a type
+parameter from a misspelt type name belongs to the type checker.
 
 ### 4.1 Sum types
 
@@ -92,15 +117,19 @@ type MyType {
 }
 ```
 
-Each variant is introduced by `|` and may carry named fields. Variants may
-refer to the type being declared, which is how lists are written:
+Each variant is introduced by `|` and may carry named fields. Variants may refer
+to the type being declared, which is how lists are written:
 
 ```
 type List(a) {
     | Empty
-    | List(value: a, next: List(a))
+    | List(value: a, next: Option(@Owned(List(a))))
 }
 ```
+
+A type may only refer to itself through an owning pointer. `next` is a box that
+may be empty, so the list is finite and a tail is freed together with the value
+that owns it.
 
 ### 4.2 Type parameters
 
@@ -144,33 +173,43 @@ expression.
 
 ### 5.2 Bindings and assignment
 
-A binding names a value and gives its type:
+`let` introduces a name, optionally with its type:
 
 ```
-result: @Owned(I8) = @own(0)
+let result: @Owned(I8) = @own(0)
+let count = 0
 ```
 
-An assignment stores into something that already exists — a name in scope or a
-field:
+The annotation may be omitted; the type checker infers it in most cases, and a
+name keeps the type it was given for the whole of its scope.
+
+`let` declares a mutable variable. An assignment stores into something that
+already exists — a name in scope or a field:
 
 ```
 acc = acc + value
 ```
 
-There is no `let` or `const` keyword: the presence of the type annotation is
-what distinguishes a new binding from an assignment. A binding always needs its
-annotation. Shadowing is not allowed.
+Assigning to a variable of type `@Owned(T)` or `@MutRef(T)` writes through the
+pointer and mutates the stored `T`; it never re-seats the pointer. A variable of
+type `@Ref(T)` is a read-only view and cannot be assigned to at all. There is no
+`const`: a variable is mutable, and immutability comes from borrowing instead.
+Shadowing is not allowed, so a name means one thing for its whole scope.
 
 ## 6. Expressions
 
-- **Names** refer to a parameter, a binding, or a variant used as a value.
-- **Calls** are `callee(arguments)`; constructors are called the same way, so
-  `Y(a)` constructs `Y`. Arguments may be positional or labelled with
+- **Names** refer to a parameter, a binding, or a variant used as a value. An
+  upper case name in an expression is a variant; any other name is a variable.
+- **Calls** are `callee(arguments)`; variants with fields are called the same
+  way, so `Y(a)` constructs `Y`, while a variant with no fields is written `X`
+  without parentheses. Arguments may be positional or labelled with
   `name: value`.
 - **Macro calls** are `@name` or `@name(arguments)`, and their arguments may be
-  labelled: `@loop(over: arr, exec: do_sum(_, @mutref(result)))`.
-- **Holes**: `_` may be written as an argument to stand for a value supplied
-  later, as in `do_sum(_, result)`.
+  labelled: `@loop(over: arr, exec: do_sum(_, @mutref(result)))`. A macro name is
+  a variable name, so it is written in snake_case after the `@`.
+- **Holes**: `_` stands for a value supplied later, as in
+  `do_sum(_, @mutref(result))` inside a macro argument, and `_`-prefixed names
+  are holes too. How far a hole may travel is still open; see issue #6.
 - **Field access** uses `.`, as in `point.x`.
 - **Blocks** `{ ... }` are expressions whose value is their final expression.
 - **Case** is the only conditional form; see below.
@@ -185,7 +224,8 @@ annotation. Shadowing is not allowed.
   | `+` `-` | addition, subtraction |
   | `*` `/` `%` | multiplication, division, remainder |
 
-  They are left associative. `-` and `!` are prefix operators.
+  They are left associative. `-` and `!` are prefix operators, and a minus sign
+  directly before a digit is part of the number instead.
 
 ### 6.1 Case expressions
 
@@ -198,8 +238,8 @@ case value {
 ```
 
 Arms are tried in order. `is` introduces a pattern; `else` matches anything and
-takes no pattern. `->` separates the pattern from the arm's body. Arms are
-ended by a newline, not a comma.
+takes no pattern. `->` separates the pattern from the arm's body. Arms are ended
+by a newline, unless the body is a block, which carries its own newlines.
 
 ## 7. Patterns
 
@@ -208,14 +248,20 @@ is Variant1             matches one variant
 is Variant2(a, b)       matches fields, binding a and b
 is Some(value)          the same, with one field
 is 0                    an integer
+is -1                   a negative integer
 is True                 a boolean
-is _                    anything, binding nothing
+is Variant2(a, _)       ignores a field
 ```
 
-A pattern that starts with an upper case letter names a variant; any other name
-binds the matched value. Matching must be exhaustive once the type checker
-lands, which is why `case` needs an `else` arm when no set of variants covers
-every case.
+An upper case name is a variant, any other name binds the matched value, and `_`
+ignores whatever it matches. `else` is the catch-all arm and `is _` is rejected
+with an error of its own, so a hole only appears inside a constructor pattern,
+for a field the arm does not care about.
+
+A variant with no fields is written without parentheses: `X`, not `X()`.
+
+Matching must be exhaustive once the type checker lands, which is why `case`
+needs an `else` arm when no set of variants covers every case.
 
 ## 8. Memory model
 
@@ -236,8 +282,24 @@ Three types govern ownership and borrowing:
   someone else owns.
 - `@Ref(T)` and `@MutRef(T)` may not be stored in a type.
 
-The borrow checker that enforces this is a later phase. Nothing in the current
-front end checks these rules.
+### 8.1 Assignment semantics
+
+A variable of an owning or a borrow type is a place with a *store type*: for
+`@Owned(T)` and `@MutRef(T)` the store type is `T`, and reading the variable
+reads that `T` back. Assignment stores a value of the store type and never the
+pointer, which is why a pointer cannot be re-seated.
+
+Three consequences are open:
+
+- assigning to a place whose store type owns memory has to drop the value it
+  replaces, which needs destructors in code generation (issue #7);
+- because a pointer cannot be re-seated and shadowing is disallowed, no syntax
+  moves a value out of an owning place (issue #8);
+- nesting a pointer inside a borrow, as in `@MutRef(@Owned(T))`, needs a rule for
+  what assignment means (issue #9).
+
+The borrow checker that enforces all of this is a later phase. Nothing in the
+current front end checks these rules.
 
 ## 9. Intrinsics
 
@@ -246,12 +308,11 @@ The ones the example program uses, and their purpose:
 
 | Macro | Purpose |
 | --- | --- |
-| `@own(value)` | produce an owned value, as in `result: @Owned(I8) = @own(0)` |
+| `@own(value)` | produce an owned value, as in `let result: @Owned(I8) = @own(0)` |
 | `@mutref(value)` | take a mutable borrow of a value |
 | `@defarray(size, type)` | the type of a fixed size array |
 | `@loop(over: array, exec: function)` | run a function over an array |
 | `@import(path)` | bring another module's contents into scope |
-| `@alloc(value)` | heap allocate a value |
 
 The set is open, and their exact semantics are defined by the phases that
 implement them.
@@ -269,10 +330,15 @@ Neither is implemented yet.
 
 These are known gaps rather than deliberate omissions:
 
-- the type checking rules, including what may be inferred and where
-  annotations are required
-- exhaustiveness and reachability of `case` arms
-- how `True` and `False` are represented without a built-in `Bool`
+- the type checking rules, including what may be inferred and where annotations
+  are required
+- exhaustiveness of `case` arms, and the separate check for arms that can never
+  match because an earlier arm already covers them, such as any arm written
+  after `else` or a second arm for the same variant
+- whether `Bool`, `True` and `False` stay keywords or become a sum type declared
+  in a prelude (issue #5)
+- whether macros remain part of the language, and how they stay discoverable
+  (issue #4)
 - pipelines (`|>`) were part of an earlier design and are **not** implemented;
   the parser rejects them
 - the standard library, error propagation and I/O
