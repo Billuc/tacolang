@@ -1,0 +1,38 @@
+type MyType {
+    | Variant1
+    | Variant2(a: I8, b: U32)
+    | Variant3(a: String, c: I64)
+}
+
+type Generic(a) {
+    | X
+    | Y(value: a)
+}
+
+type Array(a) = @defarray(10, a)
+
+type List(a) {
+    | Empty
+    | List(value: a, next: List(a))
+}
+
+fn my_func(value: MyType) -> Generic(I8) {
+    case value {
+        is Variant1 -> { X }
+        is Variant2(a, b) -> { Y(a) }
+        else -> { X }
+    }
+}
+
+fn sum(arr: Array(I8)) -> I8 {
+    let result: @Owned(I8) = @own(0)
+
+    @loop(over: arr, exec: do_sum(_, @mutref(result)))
+
+    result
+}
+
+fn do_sum(acc: @MutRef(I8), value: I8) -> Bool {
+    acc = acc + value
+    True
+}
