@@ -1,0 +1,11 @@
+name = "tacolang"
+version = "1.0.0"
+target = "erlang"
+description = "Lexer and parser for the TacoLang toy language"
+licences = ["GPL-3.0-only"]
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"
